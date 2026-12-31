@@ -1,13 +1,10 @@
 package com.example.wicam
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
-import android.app.Service
+import android.app.*
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 
@@ -17,23 +14,15 @@ class KeepAliveService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
-            NotificationChannel(
-                "wicam_running",
-                "WiCam 运行状态",
-                NotificationManager.IMPORTANCE_LOW
-            )
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel("wicam_running", "WiCam 运行状态", NotificationManager.IMPORTANCE_LOW)
         )
-
         val openApp = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java),
+            this, 0,
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-
         val notification = Notification.Builder(this, "wicam_running")
             .setSmallIcon(android.R.drawable.presence_video_online)
             .setContentTitle("WiCam 正在运行")
@@ -42,33 +31,26 @@ class KeepAliveService : Service() {
             .setOngoing(true)
             .build()
 
-        startForeground(
-            1,
-            notification,
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-        )
+        // 摄像头和麦克风服务类型从 Android 11 才有
+        if (Build.VERSION.SDK_INT >= 30) {
+            startForeground(
+                1, notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            )
+        } else {
+            startForeground(1, notification)
+        }
 
-        val powerManager = getSystemService(PowerManager::class.java)
-        wakeLock = powerManager
+        wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WiCam:cpu")
-            .apply {
-                setReferenceCounted(false)
-                acquire()
-            }
-
-        val wifiManager = applicationContext.getSystemService(WifiManager::class.java)
-        wifiLock = wifiManager
+            .apply { setReferenceCounted(false); acquire() }
+        wifiLock = applicationContext.getSystemService(WifiManager::class.java)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "WiCam:wifi")
-            .apply {
-                setReferenceCounted(false)
-                acquire()
-            }
+            .apply { setReferenceCounted(false); acquire() }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        return START_NOT_STICKY
-    }
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_NOT_STICKY
 
     override fun onDestroy() {
         runCatching { wakeLock?.release() }
