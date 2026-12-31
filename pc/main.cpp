@@ -114,7 +114,13 @@ static void audioWorker(AudioBuffer* ab) {
                     PROPVARIANT pv{};
                     if (SUCCEEDED(props->GetValue(kFriendlyName, &pv)) &&
                         pv.vt == VT_LPWSTR && pv.pwszVal) {
-                        if (wcsstr(pv.pwszVal, L"CABLE Input")) {
+                                                if (!warned) {
+                            char name8[256]{};
+                            WideCharToMultiByte(CP_UTF8, 0, pv.pwszVal, -1, name8, sizeof(name8), nullptr, nullptr);
+                            std::printf("发现播放设备：%s\n", name8);
+                        }
+                        if (wcsstr(pv.pwszVal, L"CABLE Input") ||
+                            (wcsstr(pv.pwszVal, L"VB-Audio Virtual Cable") && !wcsstr(pv.pwszVal, L"16"))) {
                             char u8[256]{};
                             WideCharToMultiByte(CP_UTF8, 0, pv.pwszVal, -1, u8, sizeof(u8), nullptr, nullptr);
                             foundName = u8;
