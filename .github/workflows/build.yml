@@ -1,7 +1,5 @@
 name: build-windows
-on:
-  push:
-  workflow_dispatch:
+on: [push, workflow_dispatch]
 
 jobs:
   vcam:
@@ -18,57 +16,42 @@ jobs:
         shell: pwsh
         run: |
           $count = 0
-          Get-ChildItem softcam -Recurse -File | Where-Object {
-            $_.Extension -in '.cpp','.h','.hpp','.rgs'
-          } | ForEach-Object {
+          Get-ChildItem softcam/src -Recurse -Include *.cpp,*.h | ForEach-Object {
             $text = [IO.File]::ReadAllText($_.FullName)
             if ($text.Contains('DirectShow Softcam')) {
               [IO.File]::WriteAllText($_.FullName, $text.Replace('DirectShow Softcam', 'WiCam'))
               $count++
             }
           }
-          if ($count -eq 0) {
-            Write-Warning '未改到设备名，摄像头会显示为 DirectShow Softcam，不影响测试'
-          } else {
-            Write-Host "已修改 $count 个文件"
-          }
+          if ($count -eq 0) { throw '未找到设备名称' }
 
       - uses: microsoft/setup-msbuild@v2
+      - uses: nuget/setup-nuget@v2
+
+      - name: 还原 NuGet 包
+        run: nuget restore softcam/softcam.sln
 
       - name: 编译虚拟摄像头 x64
         run: msbuild softcam/softcam.sln /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143
 
-      - name: 编译虚拟摄像头 Win32
-        run: msbuild softcam/softcam.sln /m /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143
+      - name: 编译虚拟摄像头 x86
+        run: msbuild softcam/softcam.sln /m /p:Configuration=Release /p:Platform=x86 /p:PlatformToolset=v143
 
       - name: 编译测试程序
         shell: pwsh
         run: |
           $dir = "$env:GITHUB_WORKSPACE/softcam" -replace '\\','/'
           cmake -S vcam_test -B build -A x64 "-DSOFTCAM_DIR=$dir"
-          if ($LASTEXITCODE -ne 0) { throw "CMake 配置失败: $LASTEXITCODE" }
+          if ($LASTEXITCODE -ne 0) { throw 'CMake 配置失败' }
           cmake --build build --config Release
-          if ($LASTEXITCODE -ne 0) { throw "编译失败: $LASTEXITCODE" }
 
       - name: 打包
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force out/x64, out/x86 | Out-Null
-          @'
-          @echo off
-          regsvr32 "%~dp0x64\softcam.dll"
-          regsvr32 "%~dp0x86\softcam.dll"
-          pause
-          '@ | Set-Content -Encoding ASCII out/install.bat
-          @'
-          @echo off
-          regsvr32 /u "%~dp0x64\softcam.dll"
-          regsvr32 /u "%~dp0x86\softcam.dll"
-          pause
-          '@ | Set-Content -Encoding ASCII out/uninstall.bat
+          New-Item -ItemType Directory out/x64, out/x86
           Copy-Item build/Release/vcam_test.exe, softcam/dist/bin/x64/softcam.dll out/x64/
           Copy-Item softcam/dist/bin/Win32/softcam.dll out/x86/
-          Get-ChildItem -Recurse out | Select-Object -ExpandProperty FullName
+          Copy-Item install.bat, uninstall.bat out/
 
       - uses: actions/upload-artifact@v4
         with:
