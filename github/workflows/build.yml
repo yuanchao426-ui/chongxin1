@@ -23,7 +23,7 @@ jobs:
               $count++
             }
           }
-          if ($count -eq 0) { throw '未找到设备名称' }
+          if ($count -eq 0) { throw '未找到设备名称1' }
 
       - uses: microsoft/setup-msbuild@v2
 
