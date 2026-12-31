@@ -3,6 +3,7 @@ package com.example.wicam
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.camera2.*
 import android.media.*
@@ -37,11 +38,15 @@ class MainActivity : Activity() {
     }
 
     override fun onRequestPermissionsResult(c: Int, p: Array<out String>, r: IntArray) {
-        if (r.size == perms.size && r.all { it == PackageManager.PERMISSION_GRANTED }) start()
-        else label.text = "需要摄像头和麦克风权限"
+        super.onRequestPermissionsResult(c, p, r)
+        if (c == 1) {
+            if (r.size == perms.size && r.all { it == PackageManager.PERMISSION_GRANTED }) start()
+            else label.text = "需要摄像头和麦克风权限"
+        }
     }
 
     override fun onDestroy() {
+        stopService(Intent(this, KeepAliveService::class.java))
         server?.close()
         client?.close()
         super.onDestroy()
@@ -56,6 +61,14 @@ class MainActivity : Activity() {
     }
 
     private fun start() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+        }
+        startForegroundService(Intent(this, KeepAliveService::class.java))
+
         val prefs = getSharedPreferences("wicam", MODE_PRIVATE)
         val code = prefs.getString("code", null) ?: (1000..9999).random().toString()
         prefs.edit().putString("code", code).apply()
