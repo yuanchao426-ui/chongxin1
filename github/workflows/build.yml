@@ -23,18 +23,26 @@ jobs:
               $count++
             }
           }
-          if ($count -eq 0) { throw '未找到设备名称1' }
+          if ($count -eq 0) { throw '未找到设备名称' }
 
       - uses: microsoft/setup-msbuild@v2
+      - uses: nuget/setup-nuget@v2
 
-      - name: 编译虚拟摄像头
-        run: |
-          msbuild softcam/softcam.sln /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143
-          msbuild softcam/softcam.sln /m /p:Configuration=Release /p:Platform=x86 /p:PlatformToolset=v143
+      - name: 还原 NuGet 包
+        run: nuget restore softcam/softcam.sln
+
+      - name: 编译虚拟摄像头 x64
+        run: msbuild softcam/softcam.sln /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143
+
+      - name: 编译虚拟摄像头 x86
+        run: msbuild softcam/softcam.sln /m /p:Configuration=Release /p:Platform=x86 /p:PlatformToolset=v143
 
       - name: 编译测试程序
+        shell: pwsh
         run: |
-          cmake -S vcam_test -B build -A x64 -DSOFTCAM_DIR="${{ github.workspace }}/softcam"
+          $dir = "$env:GITHUB_WORKSPACE/softcam" -replace '\\','/'
+          cmake -S vcam_test -B build -A x64 "-DSOFTCAM_DIR=$dir"
+          if ($LASTEXITCODE -ne 0) { throw 'CMake 配置失败' }
           cmake --build build --config Release
 
       - name: 打包
