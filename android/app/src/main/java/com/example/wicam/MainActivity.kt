@@ -103,7 +103,7 @@ class MainActivity : Activity() {
         val codec = MediaCodec.createEncoderByType("video/avc")
         var surface: Surface? = null
         var camera: CameraDevice? = null
-        @Volatile var active = true
+        var active = true
         val worker = HandlerThread("camera").apply { start() }
         val handler = Handler(worker.looper)
         try {
