@@ -14,6 +14,7 @@ import android.widget.TextView
 import java.io.*
 import java.net.*
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
@@ -118,7 +119,7 @@ class MainActivity : Activity() {
         val audioQ = ArrayDeque<Packet>()
         val videoQ = ArrayDeque<Packet>()
         val t0 = SystemClock.elapsedRealtime()
-        @Volatile var lastSendMs = t0
+        val lastSendMs = AtomicLong(t0)
 
         val sendThread = thread {
             try {
@@ -134,7 +135,7 @@ class MainActivity : Activity() {
                     out.writeInt(pkt.data.size)
                     out.write(pkt.data)
                     out.flush()
-                    lastSendMs = SystemClock.elapsedRealtime()
+                    lastSendMs.set(SystemClock.elapsedRealtime())
                 }
             } catch (e: Exception) {
                 android.util.Log.w("WiCam", e)
@@ -213,7 +214,7 @@ class MainActivity : Activity() {
             var last = SystemClock.elapsedRealtime()
             var dropUntilKey = false
             while (running.get()) {
-                if (SystemClock.elapsedRealtime() - lastSendMs > 4000) throw IOException("发送超时")
+                if (SystemClock.elapsedRealtime() - lastSendMs.get() > 4000) throw IOException("发送超时")
                 val i = codec.dequeueOutputBuffer(info, 100_000)
                 if (i < 0) {
                     if (SystemClock.elapsedRealtime() - last > 5000) throw IOException("摄像头没有画面")
