@@ -58,8 +58,8 @@ static void logf(const char* fmt, ...) {
 }
 
 struct AudioBuffer {
-    static constexpr size_t kTarget = 2880;   // 60ms
-    static constexpr size_t kMax = 9600;      // 200ms
+    static constexpr size_t kTarget = 9600;   // 200ms
+    static constexpr size_t kMax = 28800;     // 600ms
     std::mutex mtx;
     std::vector<int16_t> buf;
     bool priming = true;
