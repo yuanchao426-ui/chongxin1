@@ -4,6 +4,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <shellapi.h>
 #include <psapi.h>
 #include <objbase.h>
 #include <mmreg.h>
@@ -27,28 +28,24 @@ extern "C" {
 #include <string>
 #include <thread>
 #include <vector>
-
+#pragma comment(lib, "shell32.lib")
 static const PROPERTYKEY kFriendlyName = {
     {0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14
 };
 static const GUID kSubTypeFloat = {
     0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}
 };
-
 static std::atomic<int> gFrames{0}, gAudio{0}, gUnderrun{0}, gTrim{0};
 static std::atomic<int> gBufferMs{0}, gSpeed{10000};
 static std::atomic<int> gUiFrames{0}, gUiAudio{0};
 static std::atomic<int> gDelay{100}, gGen{0};
 static std::atomic<bool> gWant{false}, gAudioOk{false};
-
 static std::mutex lock;                 // 保护画面
 static std::vector<uint8_t> shown(1080 * 1920 * 3);
-
 static std::mutex netLock;              // 保护连接信息
 static std::string gIp, gCode;
 static std::wstring gStatus = L"未连接";
 static SOCKET gSock = INVALID_SOCKET;
-
 static void logf(const char* fmt, ...) {
     static std::mutex m;
     char text[512];
@@ -65,12 +62,10 @@ static void logf(const char* fmt, ...) {
     std::ofstream f("wicam.log", std::ios::app);
     f << date << text << "\n";
 }
-
 static void setStatus(int gen, const wchar_t* text) {
     std::lock_guard<std::mutex> g(netLock);
     if (gen == gGen) gStatus = text;
 }
-
 struct AudioBuffer {
     static constexpr size_t kTarget = 9600;   // 200ms
     static constexpr size_t kMax = 28800;     // 600ms
@@ -78,13 +73,11 @@ struct AudioBuffer {
     std::vector<int16_t> buf;
     bool priming = true;
     double average = kTarget;
-
     void reset() {
         std::lock_guard<std::mutex> g(mtx);
         buf.clear();
         priming = true;
     }
-
     void push(const int16_t* data, size_t count) {
         std::lock_guard<std::mutex> g(mtx);
         buf.insert(buf.end(), data, data + count);
@@ -94,7 +87,6 @@ struct AudioBuffer {
             ++gTrim;
         }
     }
-
     double speed() {
         std::lock_guard<std::mutex> g(mtx);
         if (priming) {
@@ -107,7 +99,6 @@ struct AudioBuffer {
         gSpeed = static_cast<int>(r * 10000);
         return r;
     }
-
     void pop(std::vector<int16_t>& out, size_t count) {
         std::lock_guard<std::mutex> g(mtx);
         size_t old = out.size();
@@ -125,7 +116,6 @@ struct AudioBuffer {
         }
     }
 };
-
 static void audioWorker(AudioBuffer* ab) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     bool warned = false;
@@ -164,7 +154,6 @@ static void audioWorker(AudioBuffer* ab) {
             col->Release();
         }
         en->Release();
-
         if (!dev) {
             if (!warned) logf("未检测到 VB-CABLE，当前只传画面");
             warned = true;
@@ -172,7 +161,6 @@ static void audioWorker(AudioBuffer* ab) {
             continue;
         }
         warned = false;
-
         IAudioClient* ac = nullptr;
         WAVEFORMATEX* fmt = nullptr;
         IAudioRenderClient* rc = nullptr;
@@ -183,7 +171,6 @@ static void audioWorker(AudioBuffer* ab) {
             SUCCEEDED(ac->GetBufferSize(&bufFrames)) &&
             SUCCEEDED(ac->GetService(__uuidof(IAudioRenderClient), (void**)&rc)) &&
             SUCCEEDED(ac->Start())) {
-
             int outRate = fmt->nSamplesPerSec;
             int outCh = fmt->nChannels;
             int outBits = fmt->wBitsPerSample;
@@ -196,7 +183,6 @@ static void audioWorker(AudioBuffer* ab) {
             double pos = 0.0;
             std::vector<int16_t> src(1, 0);
             UINT32 target = std::min<UINT32>(bufFrames, outRate / 25);
-
             for (;;) {
                 Sleep(10);
                 UINT32 pad = 0;
@@ -205,12 +191,10 @@ static void audioWorker(AudioBuffer* ab) {
                 UINT32 need = target - pad;
                 BYTE* pData = nullptr;
                 if (FAILED(rc->GetBuffer(need, &pData))) break;
-
                 double step = 48000.0 / outRate * ab->speed();
                 double endPos = pos + (need - 1) * step;
                 size_t required = static_cast<size_t>(std::floor(endPos)) + 2;
                 if (src.size() < required) ab->pop(src, required - src.size());
-
                 for (UINT32 i = 0; i < need; ++i) {
                     size_t idx = static_cast<size_t>(pos);
                     double frac = pos - idx;
@@ -244,7 +228,6 @@ static void audioWorker(AudioBuffer* ab) {
         Sleep(1000);
     }
 }
-
 static void cameraWorker(scCamera cam) {
     constexpr size_t N = 31;
     std::vector<std::vector<uint8_t>> ring(N);
@@ -261,7 +244,6 @@ static void cameraWorker(scCamera cam) {
         head = (head + 1) % N;
     }
 }
-
 static void statsWorker() {
     auto cpuTime = [] {
         FILETIME c, e, k, u;
@@ -290,7 +272,6 @@ static void statsWorker() {
         lastTick = tick;
     }
 }
-
 static bool readAll(SOCKET s, void* p, int n) {
     char* c = static_cast<char*>(p);
     while (n > 0) {
@@ -306,7 +287,6 @@ static bool readAll(SOCKET s, void* p, int n) {
     }
     return true;
 }
-
 static void session(SOCKET s, AudioBuffer* ab, int gen) {
     uint32_t v;
     if (!readAll(s, &v, 4)) {
@@ -317,7 +297,6 @@ static void session(SOCKET s, AudioBuffer* ab, int gen) {
     int rotation = ntohl(v);
     logf("已连接手机，开始接收");
     setStatus(gen, L"已连接，正在接收");
-
     AVCodecContext* ctx = avcodec_alloc_context3(avcodec_find_decoder(AV_CODEC_ID_H264));
     ctx->flags |= AV_CODEC_FLAG_LOW_DELAY;
     ctx->thread_type = FF_THREAD_SLICE;
@@ -330,7 +309,6 @@ static void session(SOCKET s, AudioBuffer* ab, int gen) {
     AVFrame* frame = av_frame_alloc();
     SwsContext* sws = nullptr;
     std::vector<uint8_t> flat(1920 * 1080 * 3), upright(flat.size()), pcm;
-
     uint8_t hdr[13];
     while (gen == gGen && readAll(s, hdr, sizeof(hdr))) {
         uint8_t type = hdr[0];
@@ -383,7 +361,6 @@ static void session(SOCKET s, AudioBuffer* ab, int gen) {
     av_packet_free(&packet);
     avcodec_free_context(&ctx);
 }
-
 // 最多等 3 秒，期间点“断开”会立即放弃
 static bool connectPhone(SOCKET s, const sockaddr_in& a, int gen) {
     u_long nonblock = 1;
@@ -403,7 +380,6 @@ static bool connectPhone(SOCKET s, const sockaddr_in& a, int gen) {
     }
     return false;
 }
-
 static void netWorker(AudioBuffer* ab) {
     int failedGen = -1;
     for (;;) {
@@ -446,13 +422,97 @@ static void netWorker(AudioBuffer* ab) {
         for (int i = 0; i < 20 && gen == gGen; ++i) Sleep(100);
     }
 }
-
 // ───────── 界面 ─────────
 enum { ID_IP = 101, ID_CODE, ID_CONNECT, ID_DELAY, ID_MINUS, ID_PLUS };
+enum { ID_OPEN = 201, ID_EXIT };
+static const UINT WM_TRAY = WM_APP + 1;     // 托盘图标消息
+static const UINT WM_SHOWME = WM_APP + 2;   // 重复打开时，让已开的窗口弹出来
+static const wchar_t* kClass = L"WiCamMainWindow";
 static const RECT kPreview{12, 12, 350, 612};
 static HWND hIp, hCode, hButton, hStatus, hFps, hAudio, hDelay;
 static HFONT font;
-
+static NOTIFYICONDATAW tray{};
+static UINT taskbarCreated = 0;
+// 画一个蓝底白圈的镜头图标
+static HICON makeIcon() {
+    static uint32_t px[32 * 32];
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 32; ++x) {
+            int dx = 2 * x - 31, dy = 2 * y - 31, d = dx * dx + dy * dy;
+            uint32_t c = 0;
+            if (d <= 31 * 31) c = 0xFF1E6FE0;
+            if (d <= 19 * 19) c = 0xFFFFFFFF;
+            if (d <= 11 * 11) c = 0xFF1E6FE0;
+            px[y * 32 + x] = c;
+        }
+    static const uint8_t zero[32 * 4] = {};
+    ICONINFO info{};
+    info.fIcon = TRUE;
+    info.hbmColor = CreateBitmap(32, 32, 1, 32, px);
+    info.hbmMask = CreateBitmap(32, 32, 1, 1, zero);
+    HICON icon = CreateIconIndirect(&info);
+    DeleteObject(info.hbmColor);
+    DeleteObject(info.hbmMask);
+    return icon;
+}
+static bool addTray() {
+    tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    return Shell_NotifyIconW(NIM_ADD, &tray) != FALSE;
+}
+static void setTip(const std::wstring& text) {
+    if (text == tray.szTip) return;
+    lstrcpynW(tray.szTip, text.c_str(), ARRAYSIZE(tray.szTip));
+    tray.uFlags = NIF_TIP;
+    Shell_NotifyIconW(NIM_MODIFY, &tray);
+}
+static void showMain(HWND h) {
+    ShowWindow(h, IsIconic(h) ? SW_RESTORE : SW_SHOW);
+    SetForegroundWindow(h);
+    InvalidateRect(h, nullptr, TRUE);
+}
+static void hideToTray(HWND h) {
+    // 图标放不上去时只做最小化，避免窗口找不回来
+    tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    if (!Shell_NotifyIconW(NIM_MODIFY, &tray) && !addTray()) {
+        ShowWindow(h, SW_MINIMIZE);
+        return;
+    }
+    ShowWindow(h, SW_HIDE);
+    static bool told = false;
+    if (!told) {
+        told = true;
+        tray.uFlags = NIF_INFO;
+        lstrcpynW(tray.szInfoTitle, L"WiCam 还在运行", ARRAYSIZE(tray.szInfoTitle));
+        lstrcpynW(tray.szInfo, L"画面和声音照常传输。要彻底关闭，请右键图标选“退出”。",
+                  ARRAYSIZE(tray.szInfo));
+        tray.dwInfoFlags = NIIF_INFO;
+        Shell_NotifyIconW(NIM_MODIFY, &tray);
+    }
+}
+static void askExit(HWND h) {
+    static bool asking = false;
+    if (asking) return;
+    asking = true;
+    int answer = MessageBoxW(h, L"退出后直播伴侣将没有画面和声音，确定退出吗？", L"退出 WiCam",
+                             MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST);
+    asking = false;
+    if (answer == IDYES) DestroyWindow(h);
+}
+static void trayMenu(HWND h) {
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, ID_OPEN, L"打开 WiCam");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, ID_EXIT, L"退出");
+    POINT p;
+    GetCursorPos(&p);
+    SetForegroundWindow(h);
+    int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                             p.x, p.y, 0, h, nullptr);
+    PostMessageW(h, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+    if (cmd == ID_OPEN) showMain(h);
+    else if (cmd == ID_EXIT) askExit(h);
+}
 static HWND add(HWND parent, const wchar_t* cls, const wchar_t* text, DWORD style,
                 int x, int y, int w, int h, int id = 0) {
     DWORD ex = wcscmp(cls, L"EDIT") == 0 ? WS_EX_CLIENTEDGE : 0;
@@ -461,13 +521,11 @@ static HWND add(HWND parent, const wchar_t* cls, const wchar_t* text, DWORD styl
     SendMessageW(c, WM_SETFONT, (WPARAM)font, TRUE);
     return c;
 }
-
 static void setText(HWND h, const std::wstring& text) {
     wchar_t old[256]{};
     GetWindowTextW(h, old, 256);
     if (text != old) SetWindowTextW(h, text.c_str());
 }
-
 static std::string getText(HWND h) {
     wchar_t w[64]{};
     GetWindowTextW(h, w, 64);
@@ -476,13 +534,11 @@ static std::string getText(HWND h) {
         if (*p < 128 && *p != L' ') out += static_cast<char>(*p);
     return out;
 }
-
 static void updateButton() {
     SetWindowTextW(hButton, gWant ? L"断开" : L"连接");
     EnableWindow(hIp, !gWant);
     EnableWindow(hCode, !gWant);
 }
-
 static bool startConnect(HWND owner) {
     std::string ip = getText(hIp), code = getText(hCode);
     in_addr addr{};
@@ -500,7 +556,6 @@ static bool startConnect(HWND owner) {
     updateButton();
     return true;
 }
-
 static void stopConnect() {
     gWant = false;
     {
@@ -512,8 +567,12 @@ static void stopConnect() {
     logf("手动断开");
     updateButton();
 }
-
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    // 资源管理器重启后，把托盘图标补回来
+    if (taskbarCreated && m == taskbarCreated) {
+        addTray();
+        return 0;
+    }
     switch (m) {
     case WM_COMMAND: {
         int id = LOWORD(w);
@@ -533,7 +592,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_TIMER:
-        if (w == 1 && !IsIconic(h)) InvalidateRect(h, &kPreview, FALSE);
+        if (w == 1 && IsWindowVisible(h) && !IsIconic(h)) InvalidateRect(h, &kPreview, FALSE);
         if (w == 2) {
             int fps = gUiFrames.exchange(0), audio = gUiAudio.exchange(0);
             std::wstring status;
@@ -545,6 +604,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             setText(hFps, L"帧率：" + std::to_wstring(fps) + L" fps");
             setText(hAudio, !gAudioOk ? L"音频：未找到 VB-CABLE"
                            : audio > 0 ? L"音频：正常传输中" : L"音频：VB-CABLE 就绪，无声音数据");
+            setTip(L"WiCam - " + status);
         }
         return 0;
     case WM_PAINT: {
@@ -564,25 +624,45 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         EndPaint(h, &ps);
         return 0;
     }
+    case WM_TRAY:
+        if (l == WM_LBUTTONUP || l == WM_LBUTTONDBLCLK) showMain(h);
+        else if (l == WM_RBUTTONUP) trayMenu(h);
+        return 0;
+    case WM_SHOWME:
+        showMain(h);
+        return 0;
+    case WM_CLOSE:
+        hideToTray(h);
+        return 0;
     case WM_DESTROY:
-        logf("窗口关闭，程序退出");
+        Shell_NotifyIconW(NIM_DELETE, &tray);
+        logf("用户确认退出");
         ExitProcess(0);
     }
     return DefWindowProcW(h, m, w, l);
 }
-
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
+    // 只允许开一个
+    CreateMutexW(nullptr, FALSE, L"Local\\WiCam_SingleInstance");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        HWND other = FindWindowW(kClass, nullptr);
+        if (other) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(other, &pid);
+            AllowSetForegroundWindow(pid);
+            PostMessageW(other, WM_SHOWME, 0, 0);
+        }
+        return 0;
+    }
     wchar_t path[MAX_PATH]{};
     GetModuleFileNameW(nullptr, path, MAX_PATH);
     if (wchar_t* slash = wcsrchr(path, L'\\')) {
         *slash = 0;
         SetCurrentDirectoryW(path);
     }
-
     for (size_t i = 0; i < shown.size(); i += 3) {
         shown[i] = 120; shown[i + 1] = 60; shown[i + 2] = 20;
     }
-
     scCamera cam = scCreateCamera(1080, 1920, 30.0f);
     if (!cam) {
         MessageBoxW(nullptr, L"虚拟摄像头创建失败，请确认没有重复运行 WiCam", L"WiCam", MB_ICONERROR);
@@ -591,7 +671,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
     WSADATA wsa;
     WSAStartup(MAKEWORD(2, 2), &wsa);
-
     {
         std::ifstream f("delay.txt");
         int ms = 100;
@@ -600,22 +679,22 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     }
     std::string ip, code;
     std::ifstream("wicam.txt") >> ip >> code;
-
     font = CreateFontW(-16, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
                        CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
+    HICON icon = makeIcon();
     WNDCLASSW wc{};
     wc.lpfnWndProc = proc;
     wc.hInstance = inst;
-    wc.lpszClassName = L"WiCam";
+    wc.lpszClassName = kClass;
+    wc.hIcon = icon;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     RegisterClassW(&wc);
     RECT r{0, 0, 640, 624};
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     AdjustWindowRect(&r, style, FALSE);
-    HWND h = CreateWindowW(L"WiCam", L"WiCam", style, CW_USEDEFAULT, 0,
+    HWND h = CreateWindowW(kClass, L"WiCam", style, CW_USEDEFAULT, 0,
                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
-
     const int x = 366;
     add(h, L"STATIC", L"手机 IP", 0, x, 12, 260, 22);
     hIp = add(h, L"EDIT", std::wstring(ip.begin(), ip.end()).c_str(), WS_TABSTOP, x, 36, 260, 28, ID_IP);
@@ -634,19 +713,24 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     SendMessageW(hDelay, EM_SETLIMITTEXT, 4, 0);
     add(h, L"BUTTON", L"+50", WS_TABSTOP, x + 190, 374, 70, 30, ID_PLUS);
     add(h, L"STATIC", L"声音比画面慢就加大，声音比画面快就减小。以直播伴侣录像为准。", 0, x, 416, 260, 48);
-
+    tray.cbSize = sizeof(tray);
+    tray.hWnd = h;
+    tray.uID = 1;
+    tray.uCallbackMessage = WM_TRAY;
+    tray.hIcon = icon;
+    lstrcpynW(tray.szTip, L"WiCam", ARRAYSIZE(tray.szTip));
+    taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+    addTray();
     static AudioBuffer audio;
     std::thread(audioWorker, &audio).detach();
     std::thread(cameraWorker, cam).detach();
     std::thread(statsWorker).detach();
     std::thread(netWorker, &audio).detach();
     logf("WiCam 启动");
-
     ShowWindow(h, show);
     SetTimer(h, 1, 66, nullptr);
     SetTimer(h, 2, 1000, nullptr);
     if (!ip.empty() && code.size() == 4) startConnect(h);   // 打开后自动连接
-
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (IsDialogMessageW(h, &msg)) continue;
